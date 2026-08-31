@@ -15,6 +15,14 @@ Two ways to store a person's reference clips in that folder:
                  write into.
 If both exist for the same name, the folder wins.
 
+Matching is one-to-one by default, but diarization sometimes over-splits one
+person into two clusters it refuses to merge (pyannote ruled them distinct within
+the same window, and the cross-window clustering honours that). So a name can be
+claimed a second time by another cluster scoring >= --enroll-dup-threshold
+(default 0.65, stricter than --enroll-threshold); set it above 1 to force strict
+one-to-one. Without this the smaller fragment stays a bare SPEAKER_xx in the
+middle of an otherwise-named transcript.
+
 --enroll (re)builds the cached <Name>.npy voiceprint for EVERY name in --speakers,
 not just the one you're adding -- it's cheap (seconds per speaker; no diarization
 or transcription involved), so there's no reason to hand-pick. Run it with no
@@ -448,12 +456,25 @@ def load_enrollment(diar_pipe, speakers_dir, output_dir, rebuild=False):
         logging.info(f"Enrolled '{stem}'")
     return refs
 
-def match_speakers(centroids, refs, threshold):
-    """Greedy one-to-one cosine matching of diarized speakers to enrolled names.
+def match_speakers(centroids, refs, threshold, dup_threshold=None):
+    """Greedy cosine matching of diarized speakers to enrolled names.
+
+    Matching is one-to-one by default, but diarization can over-split one person
+    into two clusters: pyannote separates them inside a window, and
+    diarize_windowed's cannot-link rule then deliberately keeps them apart. A
+    strict one-to-one rule leaves the smaller fragment as a bare SPEAKER_xx even
+    when it is plainly the same voice, so a name may be claimed a second time at
+    `dup_threshold` -- stricter than `threshold`, because the name's best cluster
+    is already taken and a runner-up needs to earn it.
+
     Returns ({SPEAKER_xx: name}, {SPEAKER_xx: cosine}) for matches at or above
-    `threshold`; the scores let auto-enrollment harvest only confident matches."""
+    `threshold`; the scores let auto-enrollment harvest only confident matches.
+    Because sims are walked best-first, a duplicated name's highest-scoring
+    cluster is inserted first, so harvest picks it over the weaker fragment."""
     if not refs or not centroids:
         return {}, {}
+    if dup_threshold is None:
+        dup_threshold = threshold
     sims = []
     for spk, c in centroids.items():
         for name, r in refs.items():
@@ -463,13 +484,17 @@ def match_speakers(centroids, refs, threshold):
     for sim, spk, name in sims:
         if sim < threshold:
             break
-        if spk in used_spk or name in used_name:
+        if spk in used_spk:
+            continue
+        dup = name in used_name
+        if dup and sim < dup_threshold:
             continue
         mapping[spk] = name
         scores[spk] = sim
         used_spk.add(spk)
         used_name.add(name)
-        logging.info(f"Matched {spk} -> '{name}' (cosine {sim:.3f})")
+        logging.info(f"Matched {spk} -> '{name}' (cosine {sim:.3f})"
+                     + (" [second cluster for this speaker]" if dup else ""))
     return mapping, scores
 
 def _normalize_spk(s):
@@ -617,6 +642,14 @@ def main():
                         help="Minimum cosine similarity to label a diarized speaker with an enrolled "
                              "name (higher = stricter; unmatched speakers stay SPEAKER_xx). 0.5 let a "
                              "borderline false positive through, so default is 0.55.")
+    parser.add_argument("--enroll-dup-threshold", type=float, default=0.65,
+                        help="Cosine required for a SECOND diarized cluster to take an "
+                             "already-assigned name. Diarization sometimes over-splits one "
+                             "person into two clusters that cannot be merged (pyannote ruled "
+                             "them distinct within a window); this relabels the fragment "
+                             "instead of leaving it as a bare SPEAKER_xx. Stricter than "
+                             "--enroll-threshold. Set above 1 to keep strict one-to-one "
+                             "matching. Default 0.65.")
     parser.add_argument("--diar-only", action="store_true",
                         help="Skip transcription; run only diarization and print a per-speaker "
                              "talk-time summary. For quickly sweeping --speaker-threshold / "
@@ -713,7 +746,8 @@ def main():
             logging.info(f"Diarization: {n_spk} speakers across {len(turns)} turns")
 
             # 2b. Speaker enrollment — rename matched SPEAKER_xx to known names.
-            mapping, scores = match_speakers(centroids, refs, args.enroll_threshold)
+            mapping, scores = match_speakers(centroids, refs, args.enroll_threshold,
+                                             args.enroll_dup_threshold)
 
             # 2b-i. Auto-enrollment — grow voiceprints from this meeting (uses the
             # still-SPEAKER_xx turns to locate each target speaker's segments).
