@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import os
 import sys
+import re
 import json
 import argparse
 import requests
@@ -30,19 +31,54 @@ QUOTE_RULES = (
     "Attribute information to the speaker in plain prose (e.g. 'Jonny reported that ...') instead of quoting them."
 )
 
+# Speakers address the notetaker mid-meeting ("notetaker, flag that"). A directive
+# buried 30 minutes into a 10,000-word transcript is easy for the model to miss, so
+# DIRECTIVE_RULES tells it to look, and extract_directives() also hoists the matching
+# lines to the top of the user message where they get read as instructions.
+DIRECTIVE_RULES = (
+    "Participants sometimes speak directly to you, the notetaker, during the meeting — e.g. "
+    "'notetaker, flag that' or 'note taker, make that an action item'. Treat every such remark as "
+    "an instruction addressed to you and carry it out in the report. Speech-to-text mangles the word, "
+    "so honour near-misses too: 'no taker', 'note taker', 'notetaker', 'no-taker'. "
+    "If a directive names a class of things ('each of Carl's questions', 'anything about pricing'), "
+    "scan the entire transcript for every member of that class and handle each one separately."
+)
+
+ACTION_ITEM_RULES = (
+    "The action-item table must be granular: one row per discrete commitment, question, or flagged item. "
+    "Never merge several items into one row — if a directive flags four questions, that is four rows, "
+    "each stating its individual question. Give each row the person who raised it, the owner of the "
+    "follow-up, and the transcript timestamp it came from."
+)
+
 SYSTEM_PROMPT = (
     "You are an expert transcription analyst. Produce an exhaustive report of the meeting. "
     "Capture the full depth of technical discussions, side-bars, and nuanced context. "
     + QUOTE_RULES + " "
+    + DIRECTIVE_RULES + " "
+    + ACTION_ITEM_RULES + " "
     "Use markdown formatting with clear headers, numbered and bullet points, and tables for structured data."
 )
 
 USER_PROMPT = (
     "Here is the full transcript of a meeting. "
     "Include a list of attendees and action items. "
+    "If the transcript contains instructions addressed to the notetaker, follow them, and add a "
+    "'Flagged for Follow-Up' section listing each flagged item separately with its timestamp. "
     "If someone spends time introducing them self, capture the introduction in extreme "
     "detail as a topic or subtopic — name, role, organization, background, and anything else they say about themselves."
 )
+
+
+# Whisper renders "notetaker" inconsistently: "note taker", "no taker", "notetaker".
+# Matching loosely costs nothing — a false positive just repeats a transcript line.
+DIRECTIVE_RE = re.compile(r"\bno(?:te)?[ \-]?takers?\b", re.IGNORECASE)
+
+
+def extract_directives(transcript):
+    """Return transcript lines that speak to the notetaker, in order."""
+    return [line.strip() for line in transcript.splitlines()
+            if DIRECTIVE_RE.search(line)]
 
 
 def get_loaded_model(url):
@@ -61,10 +97,28 @@ def generate_summary(transcript, output_path, max_tokens, url, model_id):
     print(f"💡 Monitor progress in another terminal: tail -f '{output_path}'")
     print("-" * 40)
 
+    # Hoist notetaker directives to the top of the user message. Left in place they
+    # sit thousands of tokens deep and get treated as narrated content rather than
+    # as instructions; repeated up front they are read as part of the ask.
+    directives = extract_directives(transcript)
+    if directives:
+        print(f"🔖 {len(directives)} notetaker directive(s) found; hoisting to the prompt:")
+        for line in directives:
+            print(f"   • {line}")
+        directive_block = (
+            "\n\nDuring the meeting, participants gave these direct instructions to the notetaker. "
+            "Each one is binding on your report — carry out every one of them, and give each flagged "
+            "item its own entry in the action-item table and in the 'Flagged for Follow-Up' section:\n"
+            + "\n".join(f"- {line}" for line in directives)
+        )
+    else:
+        directive_block = ""
+
     messages = []
     if SYSTEM_PROMPT:
         messages.append({"role": "system", "content": SYSTEM_PROMPT})
-    messages.append({"role": "user", "content": f"{USER_PROMPT}\n\n{transcript}"})
+    messages.append({"role": "user",
+                     "content": f"{USER_PROMPT}{directive_block}\n\n{transcript}"})
 
     payload = {
         "model": model_id,
