@@ -20,17 +20,6 @@ DEFAULT_MAX_TOKENS = -1
 # SYSTEM_PROMPT = "" sends no system message at all.
 # ---------------------------------------------------------------------------
 
-# Without this, the model re-transcribes the meeting: asking for detail and for
-# "inline quotes" together turns nearly every bullet into a verbatim quote.
-QUOTE_RULES = (
-    "Write in your own words. Paraphrase by default — the report is a summary, not a re-transcription. "
-    "Reserve verbatim quotes for statements whose exact wording matters: a commitment or decision, "
-    "a striking or contentious claim, a precise technical figure attributed to a person, or a memorable turn of phrase. "
-    "Use at most one or two quotes per topic, each under about 20 words. "
-    "Never quote routine remarks, small talk, questions, filler, or anything you could state just as well yourself. "
-    "Attribute information to the speaker in plain prose (e.g. 'Jonny reported that ...') instead of quoting them."
-)
-
 # Speakers address the notetaker mid-meeting ("notetaker, flag that"). A directive
 # buried 30 minutes into a 10,000-word transcript is easy for the model to miss, so
 # DIRECTIVE_RULES tells it to look, and extract_directives() also hoists the matching
@@ -45,8 +34,8 @@ DIRECTIVE_RULES = (
 )
 
 ACTION_ITEM_RULES = (
-    "The action-item table must be granular: one row per discrete commitment, question, or flagged item. "
-    "Never merge several items into one row — if a directive flags four questions, that is four rows, "
+    "The action-item table must be granular: one item per discrete commitment, question, or flagged item. "
+    "Never merge several items into one row — if a directive flags four questions, that is four action items, "
     "each stating its individual question. Give each row the person who raised it, the owner of the "
     "follow-up, and the transcript timestamp it came from."
 )
@@ -54,7 +43,6 @@ ACTION_ITEM_RULES = (
 SYSTEM_PROMPT = (
     "You are an expert transcription analyst. Produce an exhaustive report of the meeting. "
     "Capture the full depth of technical discussions, side-bars, and nuanced context. "
-    + QUOTE_RULES + " "
     + DIRECTIVE_RULES + " "
     + ACTION_ITEM_RULES + " "
     "Use markdown formatting with clear headers, numbered and bullet points, and tables for structured data."
@@ -63,10 +51,10 @@ SYSTEM_PROMPT = (
 USER_PROMPT = (
     "Here is the full transcript of a meeting. "
     "Include a list of attendees and action items. "
-    "If the transcript contains instructions addressed to the notetaker, follow them, and add a "
-    "'Flagged for Follow-Up' section listing each flagged item separately with its timestamp. "
+    "If the transcript contains instructions addressed to the notetaker, follow them. "
     "If someone spends time introducing them self, capture the introduction in extreme "
-    "detail as a topic or subtopic — name, role, organization, background, and anything else they say about themselves."
+    "detail as a topic or subtopic — name, role, organization, background, and anything else they say about themselves. "
+    "Include inline quotes for significant statements."
 )
 
 
@@ -107,8 +95,7 @@ def generate_summary(transcript, output_path, max_tokens, url, model_id):
             print(f"   • {line}")
         directive_block = (
             "\n\nDuring the meeting, participants gave these direct instructions to the notetaker. "
-            "Each one is binding on your report — carry out every one of them, and give each flagged "
-            "item its own entry in the action-item table and in the 'Flagged for Follow-Up' section:\n"
+            "Each one is binding on your report — carry out every one of them.\n"
             + "\n".join(f"- {line}" for line in directives)
         )
     else:
