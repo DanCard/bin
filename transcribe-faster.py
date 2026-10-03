@@ -1,4 +1,4 @@
-#!/home/dcar/.venvs/transcribe/bin/python
+#!/home/dcar/.venvs/transcribe-rocm10/bin/python
 """
 Speaker enrollment
 ------------------
@@ -49,9 +49,10 @@ import os
 import sys
 import warnings
 
-# ROCm 7.2.4 + Strix Halo (gfx1151) Optimization
+# ROCm + Strix Halo (gfx1151) Optimization
 os.environ["HSA_OVERRIDE_GFX_VERSION"] = "11.5.1"
 os.environ["TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL"] = "1"
+os.environ.setdefault("MIOPEN_FIND_MODE", "2")
 
 import time
 import math
