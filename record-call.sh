@@ -17,20 +17,41 @@
 #   music or a video during the call, it gets recorded too.
 #
 # USAGE:
-#   record-call.sh [name]
-#   record-call.sh drone-tech-weekly
+#   record-call.sh
 #   Press 'q' or Ctrl+C to stop recording
 #
 # REQUIRES: PulseAudio (or PipeWire with PulseAudio compat), ffmpeg
 
-# --- Hardware-specific device names (from `pactl list short sinks/sources`) ---
-# The ".monitor" suffix taps everything playing through the speakers
-MONITOR="alsa_output.pci-0000_c6_00.6.analog-stereo.monitor"  # Speaker loopback
-ORIGINAL_MIC="alsa_input.usb-EMEET_HD_Webcam_eMeet_C950_A230803002402311-02.analog-stereo"  # USB webcam mic
+# --- Device selection (resolved at runtime, not hard-coded) ---
+# System audio: monitor of whatever sink is currently the default (speakers,
+# HDMI, headset...). Override with RECORD_MONITOR=<source name>.
+DEFAULT_SINK=$(pactl get-default-sink)
+MONITOR="${RECORD_MONITOR:-${DEFAULT_SINK}.monitor}"
+# Mic: prefer the EMEET webcam if plugged in (any model), else the default
+# source. Override with RECORD_MIC=<source name>.
+if [ -n "$RECORD_MIC" ]; then
+    ORIGINAL_MIC="$RECORD_MIC"
+else
+    ORIGINAL_MIC=$(pactl list short sources | awk '{print $2}' | grep -i '^alsa_input.usb-EMEET' | head -1)
+    [ -z "$ORIGINAL_MIC" ] && ORIGINAL_MIC=$(pactl get-default-source)
+    [ "$ORIGINAL_MIC" = "echocancel_source" ] && ORIGINAL_MIC=$(pactl list short sources | awk '{print $2}' | grep '^alsa_input' | head -1)
+fi
 
-TIMESTAMP=$(date +%Y%m%d-%H%M%S)
-NAME=${1:-call}
-OUTFILE="audio-${NAME#audio-}-${TIMESTAMP}.m4a"
+# Fail loudly if either device doesn't exist (PipeWire will otherwise happily
+# create an echo-cancel source on a missing mic and record pure silence).
+for dev in "$MONITOR" "$ORIGINAL_MIC"; do
+    if ! pactl list short sources | awk '{print $2}' | grep -qxF "$dev"; then
+        echo "ERROR: audio source not found: $dev" >&2
+        echo "Available sources:" >&2
+        pactl list short sources | awk '{print "  " $2}' >&2
+        exit 1
+    fi
+done
+echo "System audio: $MONITOR"
+echo "Microphone:   $ORIGINAL_MIC"
+
+TIMESTAMP=$(date +%y%m%d-%H%M)
+OUTFILE="${TIMESTAMP}.m4a"
 
 echo "------------------------------------------------"
 echo "RECORDING STARTED (all system audio + mic)"
@@ -49,23 +70,32 @@ echo "------------------------------------------------"
 #     analog_gain_control=0   = don't auto-adjust mic hardware gain
 #     digital_gain_control=1  = do auto-adjust volume in software
 #   use_master_format=1       = keep the mic's native sample rate/format
-if ! pactl list short modules | grep -q module-echo-cancel; then
-    echo "Loading echo cancellation module..."
-    MODULE_ID=$(pactl load-module module-echo-cancel \
-        source_name=echocancel_source \
-        sink_name=echocancel_sink \
-        source_master="$ORIGINAL_MIC" \
-        aec_method=webrtc \
-        aec_args="analog_gain_control=0 digital_gain_control=1" \
-        use_master_format=1)
-    echo "Module loaded with ID: $MODULE_ID"
-    LOADED_MODULE=1
-else
-    echo "Echo cancel module already loaded"
-    LOADED_MODULE=0
-fi
+# Always start fresh: a leftover module from an interrupted run may be bound to
+# a different (or now-missing) mic, which records silence.
+pactl list short modules | awk '/module-echo-cancel/{print $1}' | xargs -r -n1 pactl unload-module
+echo "Loading echo cancellation module..."
+MODULE_ID=$(pactl load-module module-echo-cancel \
+    source_name=echocancel_source \
+    sink_name=echocancel_sink \
+    source_master="$ORIGINAL_MIC" \
+    aec_method=webrtc \
+    aec_args="analog_gain_control=0 digital_gain_control=1" \
+    use_master_format=1) || { echo "ERROR: failed to load echo cancel module" >&2; exit 1; }
+echo "Module loaded with ID: $MODULE_ID"
+# Unload on any exit, including Ctrl+C (which also interrupts this script)
+trap 'echo "Unloading echo cancel module..."; pactl unload-module "$MODULE_ID" 2>/dev/null || true' EXIT
+trap 'true' INT  # let ffmpeg handle Ctrl+C and finalize the file; script continues
 
 sleep 1  # Give PulseAudio a moment to initialize the new source
+
+# --- Sanity check: warn if the mic is producing digital silence ---
+MIC_DB=$(timeout 5 ffmpeg -hide_banner -nostats -f pulse -i echocancel_source -t 2 \
+    -af volumedetect -f null - 2>&1 | awk '/max_volume/ {print $5}')
+if [ -z "$MIC_DB" ] || awk -v v="$MIC_DB" 'BEGIN{exit !(v < -80)}'; then
+    echo "WARNING: mic appears SILENT (max ${MIC_DB:-?} dB). Check it's unmuted/connected." >&2
+else
+    echo "Mic level OK (max ${MIC_DB} dB over 2s)"
+fi
 
 echo "Press 'q' or Ctrl+C to stop."
 echo "------------------------------------------------"
@@ -95,12 +125,6 @@ ffmpeg -stats -y \
   -ac 2 \
   -t 03:00:00 \
   "$OUTFILE"
-
-# Clean up: unload the echo cancel module if we loaded it
-if [ "$LOADED_MODULE" -eq 1 ]; then
-    echo "Unloading echo cancel module..."
-    pactl unload-module module-echo-cancel 2>/dev/null || true
-fi
 
 echo -e "\n------------------------------------------------"
 echo "Recording saved to: $OUTFILE"
