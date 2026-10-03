@@ -36,8 +36,7 @@ DIRECTIVE_RULES = (
 ACTION_ITEM_RULES = (
     "The action-item table must be granular: one item per discrete commitment, question, or flagged item. "
     "Never merge several items into one row — if a directive flags four questions, that is four action items, "
-    "each stating its individual question. Give each row the person who raised it, the owner of the "
-    "follow-up, and the transcript timestamp it came from."
+    "each stating its individual question."
 )
 
 SYSTEM_PROMPT = (
@@ -45,7 +44,7 @@ SYSTEM_PROMPT = (
     "Capture the full depth of technical discussions, side-bars, and nuanced context. "
     + DIRECTIVE_RULES + " "
     + ACTION_ITEM_RULES + " "
-    "Use markdown formatting with clear headers, numbered and bullet points, and tables for structured data."
+    "Use markdown formatting with clear headers, numbered and or bullet points, and tables for structured data."
 )
 
 USER_PROMPT = (
@@ -54,7 +53,7 @@ USER_PROMPT = (
     "If the transcript contains instructions addressed to the notetaker, follow them. "
     "If someone spends time introducing them self, capture the introduction in extreme "
     "detail as a topic or subtopic — name, role, organization, background, and anything else they say about themselves. "
-    "Include inline quotes for significant statements."
+    "Include inline quotes for significant statements.  Do not create a separate section of notable quotes."
 )
 
 
