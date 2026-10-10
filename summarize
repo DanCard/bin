@@ -8,7 +8,7 @@ import requests
 from tqdm import tqdm
 
 # Configuration
-LLAMA_URL = "http://localhost:8080"
+LLAMA_URL = "http://localhost:9931"
 DEFAULT_MAX_TOKENS = -1
 
 # ---------------------------------------------------------------------------
@@ -40,8 +40,8 @@ ACTION_ITEM_RULES = (
 )
 
 SYSTEM_PROMPT = (
-    "You are an expert transcription analyst. Produce an exhaustive report of the meeting. "
-    "Capture the full depth of technical discussions, side-bars, and nuanced context. "
+    "You are an expert transcription analyst. Produce a report of the meeting. "
+    "Capture the full depth of technical discussions. "
     + DIRECTIVE_RULES + " "
     + ACTION_ITEM_RULES + " "
     "Use markdown formatting with clear headers, numbered and or bullet points, and tables for structured data."
@@ -53,7 +53,7 @@ USER_PROMPT = (
     "If the transcript contains instructions addressed to the notetaker, follow them. "
     "If someone spends time introducing them self, capture the introduction in extreme "
     "detail as a topic or subtopic — name, role, organization, background, and anything else they say about themselves. "
-    "Include inline quotes for significant statements.  Do not create a separate section of notable quotes."
+    "Include inline quotes for major statements.  Do not create a separate section of notable quotes or key quotes"
 )
 
 
