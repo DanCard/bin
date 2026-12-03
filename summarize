@@ -49,7 +49,7 @@ SYSTEM_PROMPT = (
 
 USER_PROMPT = (
     "Here is the full transcript of a meeting. "
-    "Include a list of attendees and action items. "
+    "Include a list of attendees and action items.  In the list of attendees do not include people not in the meeting.  "
     "If the transcript contains instructions addressed to the notetaker, follow them. "
     "If someone spends time introducing them self, capture the introduction in extreme "
     "detail as a topic or subtopic — name, role, organization, background, and anything else they say about themselves. "

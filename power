@@ -45,16 +45,12 @@ if [[ "$1" =~ ^[0-9]+$ ]]; then
     else
         DPMS_SLEEP_TIME="$SLEEP_TIME"
         DPMS_OFF_TIME=$((DPMS_SLEEP_TIME + 1))
-        if [ "$SLEEP_TIME" -gt 8 ]; then
-			SUSPEND_TIME=$((DPMS_SLEEP_TIME * DPMS_OFF_TIME))
-	    else
-			if [ "$SLEEP_TIME" -lt 7 ]; then
-	        	SUSPEND_TIME=$((SLEEP_TIME + 1))
-	        else
-	        	SUSPEND_TIME=$((SLEEP_TIME * 2))
-	        fi
-	    #	SUSPEND_TIME=20
-	    fi
+		if [ "$SLEEP_TIME" -lt 2 ]; then
+        	SUSPEND_TIME=$((SLEEP_TIME + 1))
+        else
+        	SUSPEND_TIME=$((SLEEP_TIME * SLEEP_TIME))
+        	SUSPEND_TIME=$((SLEEP_TIME * 2))
+        fi
     fi
 
     # Override suspend time if second argument is provided
